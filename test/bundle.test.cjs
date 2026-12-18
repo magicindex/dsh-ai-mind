@@ -240,16 +240,24 @@ test('the model latency readout probes the live model on a configurable cadence'
 
 test('the plugin routes require the authenticated DSH session and bound upstream work', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'lib', 'index.js'), 'utf8')
-  assert.equal(
-    (server.match(/connection\.requestRejection\(req\)/g) || []).length,
-    2,
-    'both routes reuse the host browser-session check',
+  assert.ok(
+    !/connection\.requestRejection\s*\(/.test(server),
+    'DSH 0.2.2-rc.2+ removed connection.requestRejection; WebServer auth is the gate',
   )
+  assert.equal(
+    (server.match(/auth: 'required'/g) || []).length,
+    2,
+    'both routes require an authenticated WebServer peer',
+  )
+  assert.ok(!server.includes("'connection'"), 'the host side no longer injects connection')
   assert.ok(server.includes("redirect: 'error'"), 'upstream redirects cannot forward the API key')
   assert.ok(server.includes('const LATENCY_PENDING_LIMIT = 8'), 'the probe concurrency is capped')
   assert.ok(server.includes('const LATENCY_WINDOW_LIMIT = 60'), 'the probe rate is capped')
   assert.ok(server.includes('const MAX_UPSTREAM_BYTES = 64 * 1024'), 'upstream bodies are bounded')
   assert.ok(server.includes("base.protocol !== 'https:'"), 'the overridden base URL must be https')
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'))
+  assert.equal(manifest.engines.dsh, '^0.3.0-rc.2', 'the plugin declares the DSH 0.3 runtime it supports')
+  assert.match(manifest.peerDependencies['dsh-better-sidebar'], /^\s*>=0\.35\.0/, 'sidebar dependency is aligned with DSH 0.3')
 })
 
 test('the panel keeps its own surface so dark mode is really dark', () => {

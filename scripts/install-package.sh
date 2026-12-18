@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# 完整发布包内的安装脚本：安装 dsh-better-sidebar（如尚未安装）与 dsh-ai-mind。
+# 完整发布包内的安装脚本：安装/升级 dsh-better-sidebar 与 dsh-ai-mind。
 # 用法：./install.sh [profile]
 set -euo pipefail
 
 PROFILE="${1:-web}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SIDEBAR_TGZ="$DIR/vendor/dsh-better-sidebar-0.28.2.tgz"
+SIDEBAR_VERSION="0.35.1"
+SIDEBAR_TGZ="$DIR/vendor/dsh-better-sidebar-${SIDEBAR_VERSION}.tgz"
 AI_MIND_TGZ="$(find "$DIR" -maxdepth 1 -name 'dsh-ai-mind-*.tgz' -print -quit)"
 
 if ! command -v dsh >/dev/null 2>&1; then
@@ -18,11 +19,18 @@ if [ -z "$AI_MIND_TGZ" ]; then
   exit 1
 fi
 
-if dsh plugin --profile "$PROFILE" list dsh-better-sidebar 2>/dev/null |
-  grep -q 'dsh-better-sidebar@'; then
-  echo "[1/2] 已检测到 dsh-better-sidebar，跳过安装，避免降级。"
+INSTALLED_SIDEBAR="$(dsh plugin --profile "$PROFILE" list dsh-better-sidebar 2>/dev/null |
+  grep -oE 'dsh-better-sidebar@[0-9][^[:space:]]*' | head -n 1 | sed 's/.*@//' || true)"
+
+if [ -n "$INSTALLED_SIDEBAR" ] &&
+  [ "$(printf '%s\n%s\n' "$SIDEBAR_VERSION" "$INSTALLED_SIDEBAR" | sort -V | tail -n 1)" = "$INSTALLED_SIDEBAR" ]; then
+  echo "[1/2] 已检测到 dsh-better-sidebar ${INSTALLED_SIDEBAR}，跳过安装。"
 else
-  echo "[1/2] 安装 dsh-better-sidebar 0.28.2 ..."
+  if [ -n "$INSTALLED_SIDEBAR" ]; then
+    echo "[1/2] dsh-better-sidebar ${INSTALLED_SIDEBAR} 与当前 DSH 不兼容，升级到 ${SIDEBAR_VERSION} ..."
+  else
+    echo "[1/2] 安装 dsh-better-sidebar ${SIDEBAR_VERSION} ..."
+  fi
   dsh plugin --profile "$PROFILE" add "$SIDEBAR_TGZ"
 fi
 
