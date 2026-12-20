@@ -49,6 +49,16 @@ function fakeContext(onTab, options = {}) {
       },
       openTab: noop,
     },
+    uiConversation: {
+      interactions: {
+        register: () => noop,
+      },
+    },
+    contextMenus: {
+      register: () => noop,
+      open: noop,
+      notify: noop,
+    },
     sidebarRight: {
       mounted,
       openTab: () => {
@@ -77,7 +87,7 @@ test('client bundle applies cleanly and registers the right-sidebar tab', () => 
     head: { appendChild: () => {} },
   }
   const mod = loadBundle()
-  assert.deepEqual([...mod.inject].sort(), ['betterSidebar', 'layout', 'sessions', 'sidebarRight'].sort())
+  assert.deepEqual([...mod.inject].sort(), ['betterSidebar', 'layout', 'sessions', 'sidebarRight', 'uiConversation', 'contextMenus'].sort())
   mod.apply(fakeContext((descriptor) => { tab = descriptor }))
   assert.ok(tab, 'a tab descriptor is registered')
   assert.equal(tab.id, 'dsh-ai-mind:mind')
@@ -112,6 +122,25 @@ test('the panel searches the loaded conversation and jumps to the matching chat 
   ]) {
     assert.ok(bundle.includes(marker), `the bundle keeps ${marker}`)
   }
+})
+
+test('the panel exposes shared favorites backed by SQLite routes and a selection context menu', () => {
+  const bundle = fs.readFileSync(path.join(__dirname, '..', 'lib', 'client.js'), 'utf8')
+  for (const marker of [
+    'dsh-ai-mind/favorites',
+    '保存到 AI 心流收藏夹',
+    '复制选中的文本',
+    'aim-favorites-panel',
+    'registerFavoriteInteraction',
+    'registerFavoriteContextMenu',
+    'installFavoriteFallbackContextMenu',
+    'notifyFavoritesChanged',
+  ]) {
+    assert.ok(bundle.includes(marker), `the bundle keeps ${marker}`)
+  }
+  const server = fs.readFileSync(path.join(__dirname, '..', 'lib', 'index.js'), 'utf8')
+  assert.ok(server.includes("path: FAVORITES_PATH"), 'the host registers the favorites route')
+  assert.ok(server.includes("from './favorites-db.js'"), 'the host uses the SQLite favorites store')
 })
 
 test('the panel width is never restored from storage', () => {
@@ -266,8 +295,8 @@ test('the plugin routes require the authenticated DSH session and bound upstream
   )
   assert.equal(
     (server.match(/auth: 'required'/g) || []).length,
-    2,
-    'both routes require an authenticated WebServer peer',
+    3,
+    'all routes require an authenticated WebServer peer',
   )
   assert.ok(!server.includes("'connection'"), 'the host side no longer injects connection')
   assert.ok(server.includes("redirect: 'error'"), 'upstream redirects cannot forward the API key')

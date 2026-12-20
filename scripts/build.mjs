@@ -21,7 +21,7 @@ const AI_MIND_CSS = ${JSON.stringify(css)};
 
 ${ui}
 
-module.exports = { name: "dsh-ai-mind", inject: ["betterSidebar", "sidebarRight", "sessions", "layout"], apply };
+module.exports = { name: "dsh-ai-mind", inject: ["betterSidebar", "sidebarRight", "sessions", "layout", "uiConversation", "contextMenus"], apply };
 return module.exports;
 }});
 `

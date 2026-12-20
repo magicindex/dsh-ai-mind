@@ -1,6 +1,6 @@
 {
   "name": "dsh-ai-mind",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "description": "AI 心流：右侧实时显示 AI 正在做什么、当前思路、任务进度、思路导图与任务导图",
   "type": "module",
   "main": "./lib/index.js",
@@ -23,6 +23,8 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-context-menu",
         "dsh-better-sidebar"
       ],
       "immediately": true

@@ -35,6 +35,7 @@ const ICONS = {
   pause: ['M9 5v14', 'M15 5v14'],
   sun: ['M12 8a4 4 0 100 8 4 4 0 000-8z', 'M12 2v2', 'M12 20v2', 'M2 12h2', 'M20 12h2', 'M4.9 4.9l1.4 1.4', 'M17.7 17.7l1.4 1.4', 'M19.1 4.9l-1.4 1.4', 'M6.3 17.7l-1.4 1.4'],
   moon: ['M20 14.5A8.5 8.5 0 019.5 4 7 7 0 1020 14.5z'],
+  star: ['M12 3.5l2.6 5.3 5.9.9-4.3 4.2 1 5.8-5.2-2.8-5.2 2.8 1-5.8L3.5 9.7l5.9-.9z'],
   wallet: ['M4 7h16v12H4z', 'M4 10h16', 'M15 14h3v3h-3z'],
   gear: [
     'M12 15a3 3 0 100-6 3 3 0 000 6z',
@@ -45,6 +46,19 @@ const ICONS = {
 
 const BALANCE_PATH = 'dsh-ai-mind/balance'
 const LATENCY_PATH = 'dsh-ai-mind/latency'
+const FAVORITES_PATH = 'dsh-ai-mind/favorites'
+const FAVORITES_CHANGED_EVENT = 'dsh-ai-mind:favorites-changed'
+const FAVORITE_SELECTION_TARGET = 'ai-mind-selection'
+const FAVORITE_INTERACTION_ID = 'ai-mind-favorite'
+const FAVORITE_SOURCE_LABELS = {
+  user: '用户消息',
+  steering: '用户消息',
+  'assistant-step': '助手回复',
+  'tool-call': '工具调用',
+  'turn-process': '过程',
+  'turn-tail': '轮次',
+  'turn-trigger': '轮次',
+}
 const TOP_UP_URL = 'https://platform.deepseek.com/top_up'
 const BALANCE_REFRESH_MS = 60_000
 const LATENCY_PROBE_MS = 30_000
@@ -505,6 +519,259 @@ function scheduleSearchScroll(element, state) {
       }
     }, 1800),
   )
+}
+
+function formatFavoriteTime(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const now = new Date()
+  const sameYear = date.getFullYear() === now.getFullYear()
+  return date.toLocaleString('zh-CN', {
+    ...(sameYear ? {} : { year: 'numeric' }),
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
+async function copyToClipboard(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // permission or insecure-origin rejection: try the legacy fallback
+    }
+  }
+  if (typeof document === 'undefined' || !document.body) return false
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  area.remove()
+  return ok
+}
+
+function notifyFavoritesChanged() {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new Event(FAVORITES_CHANGED_EVENT))
+    }
+  } catch {
+    // refresh notification is best-effort
+  }
+}
+
+async function fetchFavoritesApi() {
+  const response = await fetch(FAVORITES_PATH, {
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok || !data?.ok) throw new Error(data?.reason || `HTTP ${response.status}`)
+  const items = Array.isArray(data.items) ? data.items : []
+  const total = Number(data.total)
+  return { items, total: Number.isFinite(total) ? total : items.length }
+}
+
+async function saveFavoriteApi(value) {
+  const response = await fetch(FAVORITES_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify(value),
+  })
+  const data = await response.json().catch(() => null)
+  if (!response.ok || !data?.ok) throw new Error(data?.reason || `HTTP ${response.status}`)
+  notifyFavoritesChanged()
+  return data.item
+}
+
+async function deleteFavoriteApi(id) {
+  const response = await fetch(`${FAVORITES_PATH}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+  })
+  const data = await response.json().catch(() => null)
+  if (response.status === 404) return
+  if (!response.ok || !data?.ok) throw new Error(data?.reason || `HTTP ${response.status}`)
+  notifyFavoritesChanged()
+}
+
+function favoriteMenuPoint() {
+  try {
+    const selection = window.getSelection?.()
+    if (selection && selection.rangeCount) {
+      const rect = selection.getRangeAt(0).getBoundingClientRect()
+      if (rect.width || rect.height) {
+        return {
+          x: Math.max(8, Math.min(window.innerWidth - 16, rect.left + Math.min(rect.width / 2, 140))),
+          y: Math.max(8, Math.min(window.innerHeight - 16, rect.bottom + 4)),
+        }
+      }
+    }
+  } catch {
+    // fall back to a viewport-relative point
+  }
+  return { x: 24, y: 24 }
+}
+
+function favoriteSelectionSnapshot(ctx, request, text) {
+  let sourceKind = ''
+  let turn = null
+  try {
+    const selection = window.getSelection?.()
+    const anchor = selection?.anchorNode || null
+    const element = anchor?.nodeType === 1 ? anchor : anchor?.parentElement || null
+    const source = element?.closest?.('[data-chat-flow-kind]') || null
+    sourceKind = source?.getAttribute?.('data-chat-flow-kind') || ''
+    const turnRaw =
+      source?.getAttribute?.('data-chat-turn') ||
+      element?.closest?.('[data-chat-turn]')?.getAttribute?.('data-chat-turn') ||
+      ''
+    const parsedTurn = Number(turnRaw)
+    if (Number.isInteger(parsedTurn) && parsedTurn > 0) turn = parsedTurn
+  } catch {
+    // selection metadata is best-effort
+  }
+  let sessionTitle = ''
+  try {
+    const info = ctx.sessions?.list?.getSnapshot?.()?.byId?.[request.sessionId]
+    sessionTitle = String(info?.displayTitle || info?.title || '')
+  } catch {
+    sessionTitle = ''
+  }
+  return {
+    text,
+    sessionId: request.sessionId ? String(request.sessionId) : '',
+    sessionTitle: sessionTitle.slice(0, 500),
+    sourceKind,
+    sourceLabel: FAVORITE_SOURCE_LABELS[sourceKind] || '对话选区',
+    turn,
+  }
+}
+
+function registerFavoriteContextMenu(ctx) {
+  return ctx.contextMenus.register({
+    id: 'ai-mind-save-selection',
+    target: FAVORITE_SELECTION_TARGET,
+    order: 100,
+    resolve(target) {
+      const value = target && typeof target === 'object' ? target : null
+      if (!value || typeof value.text !== 'string' || !value.text.trim()) return []
+      return [
+        {
+          id: 'ai-mind-copy-selection',
+          label: '复制选中的文本',
+          failureLabel: '复制失败，请手动选择文本复制',
+          run: async () => {
+            const copied = await copyToClipboard(value.text)
+            if (!copied) throw new Error('copy failed')
+            try {
+              ctx.contextMenus.notify('已复制', true)
+            } catch {
+              // menu notice is best-effort
+            }
+          },
+        },
+        {
+          id: 'ai-mind-save-favorite',
+          label: '保存到 AI 心流收藏夹',
+          failureLabel: '收藏失败，请稍后重试',
+          run: async () => {
+            await saveFavoriteApi(value)
+            try {
+              ctx.contextMenus.notify('已收藏到 AI 心流', true)
+            } catch {
+              // menu notice is best-effort
+            }
+          },
+        },
+      ]
+    },
+  })
+}
+
+function registerFavoriteInteraction(ctx) {
+  return ctx.uiConversation.interactions.register({
+    id: FAVORITE_INTERACTION_ID,
+    onInteraction(request) {
+      if (request.trigger !== 'contextmenu' || !request.hasSelection) return
+      const text = request.readText()
+      if (!text || !text.trim()) return
+      const value = favoriteSelectionSnapshot(ctx, request, text)
+      try {
+        ctx.contextMenus.open({ kind: FAVORITE_SELECTION_TARGET, value }, favoriteMenuPoint())
+      } catch (cause) {
+        console.warn('[dsh-ai-mind]', cause)
+        return
+      }
+      request.preventDefault()
+    },
+  })
+}
+
+function installFavoriteFallbackContextMenu(ctx) {
+  if (typeof document === 'undefined') return () => {}
+  const onContextMenu = (event) => {
+    if (event.defaultPrevented) return
+    const target = event.target
+    if (!target || typeof target.closest !== 'function') return
+    const root = findConversationSearchRoot()
+    if (!root || !root.contains(target)) return
+    if (target.closest('button, input, textarea, [contenteditable="true"], [data-text-interaction-exclude]')) return
+    const selection = typeof window !== 'undefined' ? window.getSelection?.() : null
+    if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return
+    const range = selection.getRangeAt(0)
+    if (!root.contains(range.startContainer) && !root.contains(range.commonAncestorContainer)) return
+    const keyboard = event.clientX === 0 && event.clientY === 0
+    const inside =
+      keyboard ||
+      [...range.getClientRects()].some(
+        (rect) =>
+          event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom,
+      )
+    if (!inside) return
+    const sourceOf = (node) => {
+      if (!node) return null
+      const element = node.nodeType === 1 ? node : node.parentElement || null
+      return element?.closest?.('[data-text-interaction-source]') || null
+    }
+    const startSource = sourceOf(range.startContainer)
+    const endSource = sourceOf(range.endContainer)
+    // DSH's text-interaction dispatch covers single-source selections. Handle
+    // cross-message, tool-output and other selections that have no such source.
+    if (startSource && endSource === startSource) return
+    const text = String(selection.toString() || '')
+    if (!text.trim()) return
+    const content = root.closest?.('[data-conversation-content]') || null
+    const sessionId = content?.getAttribute?.('data-conversation-session') || ''
+    const value = favoriteSelectionSnapshot(ctx, { sessionId }, text)
+    try {
+      ctx.contextMenus.open(
+        { kind: FAVORITE_SELECTION_TARGET, value },
+        keyboard ? favoriteMenuPoint() : { x: event.clientX, y: event.clientY },
+      )
+      event.preventDefault()
+    } catch (cause) {
+      console.warn('[dsh-ai-mind]', cause)
+    }
+  }
+  document.addEventListener('contextmenu', onContextMenu, true)
+  return () => document.removeEventListener('contextmenu', onContextMenu, true)
 }
 
 function loadBalance(force) {
@@ -1303,6 +1570,14 @@ function AiMindView(props) {
   const [searchActive, setSearchActive] = useState(0)
   const [searchNote, setSearchNote] = useState('')
   const [searchPositioned, setSearchPositioned] = useState(false)
+  const [favoritesOpen, setFavoritesOpen] = useState(false)
+  const [favorites, setFavorites] = useState([])
+  const [favoritesTotal, setFavoritesTotal] = useState(0)
+  const [favoritesLoading, setFavoritesLoading] = useState(false)
+  const [favoritesError, setFavoritesError] = useState('')
+  const [favoriteConfirmId, setFavoriteConfirmId] = useState(null)
+  const [copiedFavoriteId, setCopiedFavoriteId] = useState(null)
+  const [deletedFavorite, setDeletedFavorite] = useState(null)
   const processRef = useRef(null)
   const thoughtRef = useRef(null)
   const detailRef = useRef(null)
@@ -1310,9 +1585,13 @@ function AiMindView(props) {
   const flowStickRef = useRef(true)
   const searchInputRef = useRef(null)
   const searchButtonRef = useRef(null)
+  const favoriteButtonRef = useRef(null)
   const searchScrollRef = useRef({ timers: [], cleanup: null })
   const searchJumpedRef = useRef(-1)
   const closeSearchRef = useRef(null)
+  const closeFavoritesRef = useRef(null)
+  const favoriteCopyTimerRef = useRef(null)
+  const favoriteConfirmTimerRef = useRef(null)
   const thoughtHistory = Array.isArray(mind.thoughtHistory) ? mind.thoughtHistory : []
   const timeline = Array.isArray(mind.timeline) ? mind.timeline : []
   const codeCount = mind.codeCount || timeline.filter((item) => item.kind === 'code').length
@@ -1376,11 +1655,60 @@ function AiMindView(props) {
   }, [searchOpen])
 
   useEffect(() => {
+    if (!favoritesOpen || typeof document === 'undefined') return undefined
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      closeFavoritesRef.current?.()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [favoritesOpen])
+
+  useEffect(() => {
     if (!searchMatches.length) return
     if (searchActive !== activeSearchIndex) setSearchActive(activeSearchIndex)
   }, [activeSearchIndex, searchActive, searchMatches.length])
 
   useEffect(() => () => clearSearchHighlight(searchScrollRef.current), [])
+
+  useEffect(() => {
+    if (!favoritesOpen || typeof window === 'undefined') return undefined
+    let alive = true
+    const load = () => {
+      if (!alive) return
+      setFavoritesLoading(true)
+      setFavoritesError('')
+      fetchFavoritesApi()
+        .then((result) => {
+          if (!alive) return
+          setFavorites(result.items)
+          setFavoritesTotal(result.total)
+          setFavoriteConfirmId(null)
+        })
+        .catch((cause) => {
+          if (alive) setFavoritesError(cause?.message ? String(cause.message) : '读取收藏失败')
+        })
+        .finally(() => {
+          if (alive) setFavoritesLoading(false)
+        })
+    }
+    const onChange = () => load()
+    load()
+    window.addEventListener(FAVORITES_CHANGED_EVENT, onChange)
+    return () => {
+      alive = false
+      window.removeEventListener(FAVORITES_CHANGED_EVENT, onChange)
+    }
+  }, [favoritesOpen])
+
+  useEffect(
+    () => () => {
+      if (favoriteCopyTimerRef.current) clearTimeout(favoriteCopyTimerRef.current)
+      if (favoriteConfirmTimerRef.current) clearTimeout(favoriteConfirmTimerRef.current)
+    },
+    [],
+  )
 
   useEffect(() => {
     const el = processRef.current
@@ -1416,7 +1744,7 @@ function AiMindView(props) {
       : mind.detail
   const detailReserve = useDetailHold(detailText, detailRef, ready)
 
-  const closeSearch = () => {
+  const closeSearch = (restoreFocus = true) => {
     clearSearchHighlight(searchScrollRef.current)
     searchJumpedRef.current = -1
     setSearchOpen(false)
@@ -1424,15 +1752,88 @@ function AiMindView(props) {
     setSearchActive(0)
     setSearchNote('')
     setSearchPositioned(false)
-    setTimeout(() => {
-      try {
-        searchButtonRef.current?.focus?.()
-      } catch {
-        // focus is best-effort
-      }
-    }, 0)
+    if (restoreFocus) {
+      setTimeout(() => {
+        try {
+          searchButtonRef.current?.focus?.()
+        } catch {
+          // focus is best-effort
+        }
+      }, 0)
+    }
   }
   closeSearchRef.current = closeSearch
+
+  const closeFavorites = (restoreFocus = true) => {
+    setFavoritesOpen(false)
+    setFavoriteConfirmId(null)
+    setFavoritesError('')
+    setDeletedFavorite(null)
+    if (favoriteConfirmTimerRef.current) clearTimeout(favoriteConfirmTimerRef.current)
+    if (restoreFocus) {
+      setTimeout(() => {
+        try {
+          favoriteButtonRef.current?.focus?.()
+        } catch {
+          // focus is best-effort
+        }
+      }, 0)
+    }
+  }
+  closeFavoritesRef.current = closeFavorites
+
+  const copyFavorite = (item) => {
+    copyToClipboard(item.text)
+      .then((ok) => {
+        if (!ok) {
+          setFavoritesError('当前环境无法自动复制，请手动选择文本复制')
+          return
+        }
+        setCopiedFavoriteId(item.id)
+        if (favoriteCopyTimerRef.current) clearTimeout(favoriteCopyTimerRef.current)
+        favoriteCopyTimerRef.current = setTimeout(() => setCopiedFavoriteId(null), 1600)
+      })
+      .catch(() => setFavoritesError('当前环境无法自动复制，请手动选择文本复制'))
+  }
+
+  const deleteFavorite = (item) => {
+    const id = item.id
+    if (favoriteConfirmId !== id) {
+      setFavoriteConfirmId(id)
+      if (favoriteConfirmTimerRef.current) clearTimeout(favoriteConfirmTimerRef.current)
+      favoriteConfirmTimerRef.current = setTimeout(() => {
+        setFavoriteConfirmId((current) => (current === id ? null : current))
+      }, 4000)
+      return
+    }
+    if (favoriteConfirmTimerRef.current) clearTimeout(favoriteConfirmTimerRef.current)
+    setFavoriteConfirmId(null)
+    deleteFavoriteApi(id)
+      .then(() => {
+        setFavorites((items) => items.filter((item) => item.id !== id))
+        setFavoritesTotal((total) => Math.max(0, total - 1))
+        setDeletedFavorite(item)
+      })
+      .catch((cause) => {
+        setFavoritesError(cause?.message ? String(cause.message) : '删除收藏失败')
+      })
+  }
+
+  const undoDeleteFavorite = () => {
+    const item = deletedFavorite
+    if (!item) return
+    setDeletedFavorite(null)
+    saveFavoriteApi({
+      text: item.text,
+      sessionId: item.sessionId,
+      sessionTitle: item.sessionTitle,
+      sourceKind: item.sourceKind,
+      sourceLabel: item.sourceLabel,
+      turn: item.turn,
+    }).catch((cause) => {
+      setFavoritesError(cause?.message ? String(cause.message) : '撤销删除失败')
+    })
+  }
 
   const changeSearchQuery = (value) => {
     clearSearchHighlight(searchScrollRef.current)
@@ -1596,7 +1997,14 @@ function AiMindView(props) {
             type: 'button',
             ref: searchButtonRef,
             className: cx('aim-theme', searchOpen && 'is-on'),
-            onClick: () => (searchOpen ? closeSearch() : setSearchOpen(true)),
+            onClick: () => {
+              if (searchOpen) {
+                closeSearch()
+                return
+              }
+              if (favoritesOpen) closeFavorites(false)
+              setSearchOpen(true)
+            },
             title: searchOpen ? '关闭搜索' : '搜索当前对话',
             'aria-label': searchOpen ? '关闭搜索' : '搜索当前对话',
             'aria-expanded': searchOpen,
@@ -1608,9 +2016,31 @@ function AiMindView(props) {
           'button',
           {
             type: 'button',
+            ref: favoriteButtonRef,
+            className: cx('aim-theme', favoritesOpen && 'is-on'),
+            onClick: () => {
+              if (favoritesOpen) {
+                closeFavorites()
+                return
+              }
+              closeSearch(false)
+              setFavoritesOpen(true)
+            },
+            title: favoritesOpen ? '关闭收藏夹' : '收藏夹',
+            'aria-label': favoritesOpen ? '关闭收藏夹' : '收藏夹',
+            'aria-expanded': favoritesOpen,
+            'aria-controls': 'aim-favorites-panel',
+          },
+          h(Icon, { name: 'star', size: 14 }),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
             className: 'aim-theme',
             onClick: () => {
-              closeSearch()
+              closeSearch(false)
+              closeFavorites(false)
               setShowSettings(true)
             },
             title: '设置',
@@ -1637,6 +2067,141 @@ function AiMindView(props) {
         ),
       ),
     ),
+
+    favoritesOpen
+      ? h(
+          'div',
+          { className: 'aim-favorites', id: 'aim-favorites-panel' },
+          h(
+            'div',
+            { className: 'aim-favorites-bar' },
+            h(Icon, { name: 'star', size: 13 }),
+            h('b', { className: 'aim-favorites-title' }, '收藏夹'),
+            h('span', { className: 'aim-favorites-count' }, favoritesLoading ? '…' : String(favoritesTotal)),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'aim-search-btn',
+                onClick: () => notifyFavoritesChanged(),
+                title: '刷新收藏夹',
+                'aria-label': '刷新收藏夹',
+              },
+              '↻',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'aim-search-btn',
+                onClick: () => closeFavorites(),
+                title: '关闭收藏夹 (Esc)',
+                'aria-label': '关闭收藏夹',
+              },
+              '×',
+            ),
+          ),
+          h(
+            'div',
+            { className: 'aim-favorites-panel' },
+            deletedFavorite
+              ? h(
+                  'div',
+                  { className: 'aim-favorite-undo', role: 'status' },
+                  '已删除一条收藏',
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'aim-favorite-btn',
+                      onClick: undoDeleteFavorite,
+                    },
+                    '撤销',
+                  ),
+                )
+              : null,
+            favoritesError
+              ? h('div', { className: 'aim-favorites-error', role: 'status' }, favoritesError)
+              : null,
+            favoritesLoading && !favorites.length
+              ? h('div', { className: 'aim-favorites-empty' }, '正在读取收藏…')
+              : favorites.length
+                ? favorites.map((item) =>
+                    h(
+                      'article',
+                      { key: item.id, className: 'aim-favorite' },
+                      h(
+                        'div',
+                        { className: 'aim-favorite-meta' },
+                        h(
+                          'span',
+                          {
+                            className: 'aim-search-kind',
+                            'data-kind':
+                              item.sourceKind === 'user' || item.sourceKind === 'steering'
+                                ? 'user'
+                                : item.sourceKind === 'assistant-step'
+                                  ? 'answer'
+                                  : 'tool',
+                          },
+                          item.sourceLabel || '对话选区',
+                        ),
+                        item.sessionTitle
+                          ? h(
+                              'span',
+                              { className: 'aim-favorite-session', title: item.sessionTitle },
+                              item.sessionTitle,
+                            )
+                          : null,
+                        item.turn ? h('span', null, `第 ${item.turn} 轮`) : null,
+                        h('time', null, formatFavoriteTime(item.createdAt)),
+                      ),
+                      h('div', { className: 'aim-favorite-text' }, item.text),
+                      h(
+                        'div',
+                        { className: 'aim-favorite-actions' },
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'aim-favorite-btn',
+                            onClick: () => copyFavorite(item),
+                          },
+                          h(
+                            'span',
+                            { 'aria-live': 'polite' },
+                            copiedFavoriteId === item.id ? '已复制' : '复制',
+                          ),
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'aim-favorite-btn is-danger',
+                            onClick: () => deleteFavorite(item),
+                          },
+                          favoriteConfirmId === item.id ? '确认删除' : '删除',
+                        ),
+                      ),
+                    ),
+                  )
+                : favoritesLoading || favoritesError
+                  ? null
+                  : h(
+                      'div',
+                      { className: 'aim-favorites-empty' },
+                      '还没有收藏。选中对话中的内容，右键选择「保存到 AI 心流收藏夹」。',
+                    ),
+            favoritesTotal > favorites.length
+              ? h(
+                  'div',
+                  { className: 'aim-search-more', role: 'status' },
+                  `仅显示最近 ${favorites.length} 条，共 ${favoritesTotal} 条`,
+                )
+              : null,
+          ),
+        )
+      : null,
 
     searchOpen
       ? h(
@@ -1691,7 +2256,7 @@ function AiMindView(props) {
               {
                 type: 'button',
                 className: 'aim-search-btn',
-                onClick: closeSearch,
+                onClick: () => closeSearch(),
                 title: '关闭搜索 (Esc)',
                 'aria-label': '关闭搜索',
               },
@@ -2098,6 +2663,10 @@ function apply(ctx) {
   // Set the dock preference before the panel can open so the first paint is
   // already the configured width instead of the host's 45% default.
   ctx.effect(() => pinRightWidth(ctx, readSettings().width), 'dsh-ai-mind: default panel width')
+
+  ctx.effect(() => registerFavoriteInteraction(ctx), 'dsh-ai-mind: favorite selection interaction')
+  ctx.effect(() => registerFavoriteContextMenu(ctx), 'dsh-ai-mind: favorite context menu')
+  ctx.effect(() => installFavoriteFallbackContextMenu(ctx), 'dsh-ai-mind: favorite fallback context menu')
 
   ctx.effect(() =>
     ctx.betterSidebar.registerTab({
