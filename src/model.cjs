@@ -448,7 +448,7 @@ function deriveMind(entries, options = {}) {
     }
     if (event.type === 'tool/result') {
       const message = data.message || {}
-      const callId = message.toolCallId || message.source?.callId || data.callId
+      const callId = message.source?.callId || message.toolCallId || data.callId
       const tool = byCall.get(callId)
       if (tool) {
         tool.status = data.error || message.isError ? 'error' : 'done'
@@ -799,9 +799,165 @@ function emptyMind(overrides = {}) {
   }
 }
 
+function searchTextOfArguments(raw) {
+  const parts = []
+  const walk = (value) => {
+    if (typeof value === 'string') {
+      if (value) parts.push(value)
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item)
+      return
+    }
+    if (isObject(value)) {
+      for (const item of Object.values(value)) walk(item)
+    }
+  }
+  walk(parseArgs(raw))
+  if (parts.length) return parts.join('\n')
+  if (typeof raw === 'string') return raw
+  if (raw === undefined || raw === null) return ''
+  try {
+    return JSON.stringify(raw)
+  } catch {
+    return String(raw)
+  }
+}
+
+/**
+ * Build the searchable text documents of one loaded conversation window.
+ * Every durable user prompt, assistant reply/reasoning, tool call and tool
+ * result becomes a document carrying its turn/step/time and a DOM node key
+ * recipe the client can resolve against the main chat.
+ */
+function buildSearchDocs(entries) {
+  const docs = []
+  const toolNames = new Map()
+  let activeTurn = 0
+
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (entry?.type === 'transient') continue
+    const event = unwrapEntry(entry)
+    if (!event || !event.type) continue
+    if (event.type === 'assistant/live-chunk') continue
+    const data = event.data || {}
+    const seq = Number(event.seq)
+    const time = Number(event.time) || 0
+    const dataTurn = Number(data.turn)
+    const turn = Number.isFinite(dataTurn) && dataTurn > 0 ? dataTurn : activeTurn
+    const step = Number(data.step) || 0
+    const push = (kind, label, text, extra = {}) => {
+      if (!text || !String(text).trim()) return
+      docs.push({
+        id: `${kind}:${seq ?? 0}:${docs.length}`,
+        kind,
+        label,
+        text: String(text),
+        seq: Number.isFinite(seq) ? seq : 0,
+        turn,
+        step,
+        time,
+        ...extra,
+      })
+    }
+
+    if (event.type === 'turn/start') {
+      if (Number.isFinite(dataTurn) && dataTurn > 0) activeTurn = dataTurn
+      continue
+    }
+
+    if (event.type === 'user/message') {
+      const sourceKind = data.source?.kind
+      if (sourceKind && sourceKind !== 'user') continue
+      const text = contentText(data.content ?? data.message?.content ?? data.message)
+      const messageId = data.id ?? data.message?.id
+      push('user', '用户', text, { messageId: messageId === undefined || messageId === null ? '' : String(messageId) })
+      continue
+    }
+
+    if (event.type === 'assistant/message') {
+      const message = data.message || {}
+      const parts = assistantParts(message)
+      push('reasoning', '思路', parts.reasoning)
+      push('answer', '回复', parts.text, { messageId: message.id ? String(message.id) : '' })
+      continue
+    }
+
+    if (event.type === 'tool/call') {
+      const callId = data.callId || data.id || ''
+      const name = data.name || data.toolName || 'tool'
+      if (callId) toolNames.set(String(callId), name)
+      const argsText = searchTextOfArguments(data.arguments)
+      push('tool', `工具 · ${name}`, argsText || name, {
+        callId: callId ? String(callId) : '',
+        tool: name,
+      })
+      continue
+    }
+
+    if (event.type === 'tool/result') {
+      const message = data.message || {}
+      const callId = message.toolCallId || message.source?.callId || data.callId
+      const name = callId ? toolNames.get(String(callId)) || '工具' : '工具'
+      const text = contentText(message.content)
+      push('tool-result', `工具结果 · ${name}`, text, {
+        callId: callId ? String(callId) : '',
+        tool: name,
+      })
+    }
+  }
+
+  return docs
+}
+
+function searchSnippet(text, index, length, radius = 44) {
+  const start = Math.max(0, index - radius)
+  const end = Math.min(text.length, index + length + radius * 2)
+  const normalize = (value) => value.replace(/\s+/g, ' ')
+  const before = normalize(text.slice(start, index)).replace(/^\s+/, '')
+  const match = normalize(text.slice(index, index + length)).trim() || text.slice(index, index + length)
+  const after = normalize(text.slice(index + length, end)).replace(/\s+$/, '')
+  return {
+    before: `${start > 0 ? '…' : ''}${before}`,
+    match,
+    after: `${after}${end < text.length ? '…' : ''}`,
+  }
+}
+
+/**
+ * Find searchable conversation documents containing `query` (case-insensitive).
+ * Returns each matching document with its first match and a highlighted snippet.
+ */
+function searchDocs(docs, query, options = {}) {
+  const q = String(query ?? '').trim()
+  const limit = Number.isInteger(options.limit) && options.limit > 0 ? options.limit : 200
+  if (!q || !Array.isArray(docs)) return { query: q, total: 0, matches: [], truncated: false }
+  const needle = q.toLowerCase()
+  const matches = []
+  let total = 0
+  for (const doc of docs) {
+    if (!isObject(doc)) continue
+    const text = String(doc.text ?? '')
+    const index = text.toLowerCase().indexOf(needle)
+    if (index < 0) continue
+    total += 1
+    if (matches.length >= limit) continue
+    matches.push({
+      ...doc,
+      matchIndex: index,
+      matchLength: q.length,
+      snippet: searchSnippet(text, index, q.length),
+    })
+  }
+  return { query: q, total, matches, truncated: total > matches.length }
+}
+
 module.exports = {
   deriveMind,
   emptyMind,
+  buildSearchDocs,
+  searchDocs,
   describeTool,
   splitThoughts,
   parseArgs,

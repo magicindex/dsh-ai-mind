@@ -2328,6 +2328,35 @@ html[data-dcu-official-turn-navigator-supported="true"] .dcu-turn-navigator {
   }
 }
 
+@container aim (max-width: 400px) {
+  .aim-head-actions {
+    gap: 4px;
+  }
+
+  .aim-wallet {
+    gap: 2px;
+  }
+
+  .aim-wallet-sep {
+    display: none;
+  }
+
+  .aim-topup,
+  .aim-balance {
+    height: 24px;
+    padding: 0 5px;
+  }
+
+  .aim-theme {
+    width: 24px;
+    height: 24px;
+  }
+
+  .aim-pill {
+    padding: 3px 6px;
+  }
+}
+
 /* Model load state lives in the hero header row: dot, route name, current load. */
 .aim-hero-meta {
   display: flex;
@@ -2687,4 +2716,273 @@ html[data-dcu-official-turn-navigator-supported="true"] .dcu-turn-navigator {
 
 .aim-metric-latency.is-off b {
   color: var(--dim);
+}
+
+/* ── Conversation search ──────────────────────────────────────────────── */
+.aim-theme.is-on {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--acc) 45%, transparent);
+  background: color-mix(in srgb, var(--acc) 13%, transparent);
+}
+
+.aim-search {
+  position: relative;
+  z-index: 30;
+  flex: 0 0 auto;
+}
+
+.aim-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 5px 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.aim-search-bar:focus-within {
+  border-color: color-mix(in srgb, var(--acc) 42%, transparent);
+  background: color-mix(in srgb, var(--acc) 6%, transparent);
+}
+
+.aim-search-bar > .aim-icon {
+  color: var(--acc);
+}
+
+.aim-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.aim-search-input::placeholder {
+  color: var(--dim);
+}
+
+.aim-search-count {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.aim-search-btn {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.16s ease, background 0.16s ease;
+}
+
+.aim-search-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: color-mix(in srgb, var(--acc) 14%, transparent);
+}
+
+.aim-search-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.aim-search-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.aim-search-results {
+  position: absolute;
+  top: calc(100% + 5px);
+  right: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(260px, 46vh);
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(14px);
+  scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
+  scrollbar-width: thin;
+}
+
+.aim-search-item {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.aim-search-item:hover,
+.aim-search-item.is-active {
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+}
+
+.aim-search-item:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent);
+  outline-offset: -1px;
+}
+
+.aim-search-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.aim-search-kind {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.aim-search-kind[data-kind="user"] {
+  border-color: color-mix(in srgb, var(--acc2) 35%, transparent);
+  color: var(--acc2);
+}
+
+.aim-search-kind[data-kind="answer"] {
+  border-color: color-mix(in srgb, var(--good) 35%, transparent);
+  color: var(--good);
+}
+
+.aim-search-kind[data-kind="reasoning"] {
+  border-color: color-mix(in srgb, var(--acc) 35%, transparent);
+  color: var(--acc);
+}
+
+.aim-search-kind[data-kind="tool"],
+.aim-search-kind[data-kind="tool-result"] {
+  border-color: color-mix(in srgb, var(--warn) 35%, transparent);
+  color: var(--warn);
+}
+
+.aim-search-item-text {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.aim-search-item-text mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--acc) 24%, transparent);
+  color: var(--text);
+}
+
+.aim-search-empty,
+.aim-search-note,
+.aim-search-more {
+  padding: 6px 8px;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.aim-search-more {
+  color: var(--dim);
+  font-size: 9.5px;
+}
+
+.aim-search-more-btn {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--acc) 7%, transparent);
+  color: var(--muted);
+  font: inherit;
+  font-size: 10px;
+  text-align: center;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.aim-search-more-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--acc) 38%, transparent);
+  background: color-mix(in srgb, var(--acc) 12%, transparent);
+}
+
+.aim-search-more-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.aim-search-more-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.aim-root[data-aim-theme="light"] .aim-search-results {
+  scrollbar-color: rgba(15, 23, 42, 0.16) transparent;
+}
+
+/* Text ranges found in the host conversation use the CSS Custom Highlight
+   API, so the host DOM is never rewritten. */
+::highlight(dsh-ai-mind-search) {
+  background-color: #ffd54a;
+  color: #141414;
+}
+
+[data-aim-search-flash] {
+  border-radius: 8px;
+  outline: 2px solid var(--dsw-alias-brand-primary, #6d5ce7);
+  outline-offset: 2px;
+  animation: aim-search-flash 1.8s ease-out both;
+}
+
+@keyframes aim-search-flash {
+  0%,
+  55% {
+    outline-color: var(--dsw-alias-brand-primary, #6d5ce7);
+  }
+
+  100% {
+    outline-color: transparent;
+  }
 }

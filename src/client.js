@@ -211,6 +211,12 @@ const PROBE_MAX_SECONDS = 600
 const PANEL_MIN_WIDTH = 320
 const PANEL_MAX_WIDTH = 960
 const AIM_DEFAULTS = { probe: true, probeSeconds: 30, width: WIDTH_FLOOR }
+const SEARCH_HIGHLIGHT = 'dsh-ai-mind-search'
+const SEARCH_NODE_KINDS = {
+  input: 'input-message',
+  assistant: 'assistant-step',
+  tool: 'tool-call',
+}
 
 function clampNumber(value, min, max, fallback) {
   const number = Math.round(Number(value))
@@ -312,6 +318,193 @@ function useWorkspaceWidth(ctx, visible, width = WIDTH_FLOOR) {
     if (visible === false) return undefined
     return pinRightWidth(ctx, width)
   }, [ctx, visible, width])
+}
+
+// DSH Chat identifies flow rows by a conversation-context key:
+// `${kind.length}:${kind}${id}` (input-message by user message id,
+// assistant-step by "turn:step", tool-call by call id).
+function chatContextKey(kind, id) {
+  return `${kind.length}:${kind}${id}`
+}
+
+function searchTargetNodeKey(doc) {
+  if (!doc) return ''
+  if (doc.kind === 'user' && doc.messageId) {
+    return chatContextKey(SEARCH_NODE_KINDS.input, doc.messageId)
+  }
+  if ((doc.kind === 'answer' || doc.kind === 'reasoning') && doc.turn && doc.step) {
+    return chatContextKey(SEARCH_NODE_KINDS.assistant, `${doc.turn}:${doc.step}`)
+  }
+  if ((doc.kind === 'tool' || doc.kind === 'tool-result') && doc.callId) {
+    return chatContextKey(SEARCH_NODE_KINDS.tool, doc.callId)
+  }
+  return ''
+}
+
+function findConversationSearchRoot() {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null
+  try {
+    return (
+      document.querySelector('[data-conversation-content][data-conversation-variant="main"] [data-conversation-scroll]') ||
+      document.querySelector('[data-conversation-scroll]')
+    )
+  } catch {
+    return null
+  }
+}
+
+function findConversationSearchTarget(root, doc, query) {
+  if (!root || typeof root.querySelectorAll !== 'function') return null
+  const key = searchTargetNodeKey(doc)
+  const needle = String(query || '').toLowerCase()
+  const candidates = []
+  if (key) {
+    for (const element of root.querySelectorAll('[data-chat-node-key]')) {
+      if (element.getAttribute('data-chat-node-key') === key) candidates.push(element)
+    }
+  }
+  if (!candidates.length && doc.turn) {
+    for (const element of root.querySelectorAll('[data-chat-turn]')) {
+      if (Number(element.getAttribute('data-chat-turn')) === Number(doc.turn)) candidates.push(element)
+    }
+  }
+  if (!candidates.length) return null
+  if (needle) {
+    const withText = candidates.find((element) => String(element.textContent || '').toLowerCase().includes(needle))
+    if (withText) return withText
+  }
+  return candidates[0]
+}
+
+function revealSearchHiddenAncestors(element) {
+  if (!element || typeof element.hasAttribute !== 'function') return false
+  const hidden = []
+  let node = element
+  while (node && node.nodeType === 1) {
+    if (node.hasAttribute('hidden')) hidden.push(node)
+    if (node.hasAttribute('data-conversation-scroll')) break
+    node = node.parentElement
+  }
+  let changed = false
+  for (let index = hidden.length - 1; index >= 0; index -= 1) {
+    try {
+      hidden[index].dispatchEvent(new Event('beforematch'))
+      changed = true
+    } catch {
+      // best-effort reveal; scrolling still lands on the nearest known row
+    }
+  }
+  return changed
+}
+
+function stopSearchScroll(state) {
+  if (!state) return
+  for (const timer of state.timers || []) clearTimeout(timer)
+  if (state.timers) state.timers.length = 0
+  if (typeof state.cleanup === 'function') {
+    const cleanup = state.cleanup
+    state.cleanup = null
+    try {
+      cleanup()
+    } catch {
+      // listeners may already be detached
+    }
+  }
+}
+
+function clearSearchHighlight(state) {
+  stopSearchScroll(state)
+  try {
+    if (typeof CSS !== 'undefined' && CSS.highlights) CSS.highlights.delete(SEARCH_HIGHLIGHT)
+  } catch {
+    // highlight API unavailable
+  }
+  try {
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+      for (const element of document.querySelectorAll('[data-aim-search-flash]')) {
+        element.removeAttribute('data-aim-search-flash')
+      }
+    }
+  } catch {
+    // ignore detached targets
+  }
+}
+
+function highlightSearchTarget(element, query) {
+  const needle = String(query || '').toLowerCase()
+  if (!needle || !element || typeof document === 'undefined') return false
+  try {
+    if (
+      typeof CSS === 'undefined' ||
+      !CSS.highlights ||
+      typeof Highlight !== 'function' ||
+      typeof document.createTreeWalker !== 'function'
+    ) {
+      return false
+    }
+    const walker = document.createTreeWalker(element, 4)
+    const ranges = []
+    let node = walker.nextNode()
+    while (node) {
+      const text = node.nodeValue || ''
+      const lower = text.toLowerCase()
+      let from = 0
+      while (from <= lower.length - needle.length) {
+        const index = lower.indexOf(needle, from)
+        if (index < 0) break
+        const range = document.createRange()
+        range.setStart(node, index)
+        range.setEnd(node, index + needle.length)
+        ranges.push(range)
+        from = index + Math.max(1, needle.length)
+      }
+      node = walker.nextNode()
+    }
+    if (!ranges.length) return false
+    CSS.highlights.set(SEARCH_HIGHLIGHT, new Highlight(...ranges))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function scheduleSearchScroll(element, state) {
+  stopSearchScroll(state)
+  const scroll = () => {
+    try {
+      element.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    } catch {
+      // target may have been replaced by a re-render
+    }
+  }
+  const events = ['wheel', 'pointerdown', 'touchstart', 'keydown']
+  const root = findConversationSearchRoot()
+  const interrupt = () => {
+    stopSearchScroll(state)
+    try {
+      element.removeAttribute('data-aim-search-flash')
+    } catch {
+      // ignore
+    }
+  }
+  if (root && typeof root.addEventListener === 'function') {
+    for (const type of events) root.addEventListener(type, interrupt, { passive: true, capture: true })
+    state.cleanup = () => {
+      for (const type of events) root.removeEventListener(type, interrupt, { capture: true })
+    }
+  }
+  scroll()
+  state.timers.push(setTimeout(scroll, 160))
+  state.timers.push(setTimeout(scroll, 460))
+  state.timers.push(
+    setTimeout(() => {
+      try {
+        element.removeAttribute('data-aim-search-flash')
+      } catch {
+        // ignore
+      }
+    }, 1800),
+  )
 }
 
 function loadBalance(force) {
@@ -634,7 +827,7 @@ function useSessionMind(ctx, sessionId, visible) {
   const [tick, setTick] = useState(0)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
-  const dataRef = useRef({ entries: [], running: false })
+  const dataRef = useRef({ entries: [], running: false, hasMore: false, loadingOlder: false })
   const bindingRef = useRef(null)
 
   useEffect(() => {
@@ -642,6 +835,7 @@ function useSessionMind(ctx, sessionId, visible) {
     let hold
     let offEvents
     let offList
+    let offSession
     setReady(false)
     setError('')
 
@@ -657,6 +851,8 @@ function useSessionMind(ctx, sessionId, visible) {
       }
       let running = false
       let selection = null
+      let hasMore = false
+      let loadingOlder = false
       try {
         const info = ctx.sessions?.list?.getSnapshot?.()?.byId?.[sessionId]
         running = Boolean(info?.running)
@@ -664,7 +860,14 @@ function useSessionMind(ctx, sessionId, visible) {
       } catch {
         // running is best-effort; the event window still drives the panel
       }
-      dataRef.current = { entries, running, selection }
+      try {
+        const snapshot = binding.session?.getSnapshot?.()
+        hasMore = Boolean(snapshot?.hasMore)
+        loadingOlder = Boolean(snapshot?.loadingOlder)
+      } catch {
+        // older-history state is best-effort
+      }
+      dataRef.current = { entries, running, selection, hasMore, loadingOlder }
       setReady(true)
       setTick((value) => value + 1)
     }
@@ -673,8 +876,10 @@ function useSessionMind(ctx, sessionId, visible) {
       if (!alive || !binding) return
       try { offEvents?.() } catch { /* replace stale subscription */ }
       try { offList?.() } catch { /* replace stale subscription */ }
+      try { offSession?.() } catch { /* replace stale subscription */ }
       offEvents = undefined
       offList = undefined
+      offSession = undefined
       bindingRef.current = binding
       try {
         offEvents = binding.eventSource.subscribe(read)
@@ -683,6 +888,11 @@ function useSessionMind(ctx, sessionId, visible) {
       }
       try {
         offList = ctx.sessions?.list?.subscribe?.(read)
+      } catch {
+        // noop
+      }
+      try {
+        offSession = binding.session?.subscribe?.(read)
       } catch {
         // noop
       }
@@ -729,6 +939,11 @@ function useSessionMind(ctx, sessionId, visible) {
         // noop
       }
       try {
+        offSession?.()
+      } catch {
+        // noop
+      }
+      try {
         hold?.release?.()
       } catch {
         // noop
@@ -751,7 +966,25 @@ function useSessionMind(ctx, sessionId, visible) {
     })
   }, [ready, tick, sessionId])
 
-  return { mind, ready, error }
+  const loadOlder = () => {
+    const session = bindingRef.current?.session
+    if (!session || typeof session.loadOlder !== 'function') return Promise.resolve()
+    try {
+      return session.loadOlder()
+    } catch (cause) {
+      return Promise.reject(cause)
+    }
+  }
+
+  return {
+    mind,
+    ready,
+    error,
+    entries: dataRef.current.entries,
+    hasMore: Boolean(dataRef.current.hasMore),
+    loadingOlder: Boolean(dataRef.current.loadingOlder),
+    loadOlder,
+  }
 }
 
 function ThoughtMap({ nodes, phaseLabel }) {
@@ -1056,20 +1289,48 @@ function useDetailHold(text, ref, ready) {
 function AiMindView(props) {
   const { ctx, scope, visible } = props
   const sessionId = scope?.sessionId
-  const { mind, ready, error } = useSessionMind(ctx, sessionId, visible)
+  const { mind, ready, error, entries, hasMore, loadingOlder, loadOlder } = useSessionMind(
+    ctx,
+    sessionId,
+    visible,
+  )
   const { mode: theme, toggle: toggleTheme } = useAimTheme()
   const [settings, updateSettings] = useAimSettings()
   const [showSettings, setShowSettings] = useState(false)
   const [showProcess, setShowProcess] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchActive, setSearchActive] = useState(0)
+  const [searchNote, setSearchNote] = useState('')
+  const [searchPositioned, setSearchPositioned] = useState(false)
   const processRef = useRef(null)
   const thoughtRef = useRef(null)
   const detailRef = useRef(null)
   const stickRef = useRef(true)
   const flowStickRef = useRef(true)
+  const searchInputRef = useRef(null)
+  const searchButtonRef = useRef(null)
+  const searchScrollRef = useRef({ timers: [], cleanup: null })
+  const searchJumpedRef = useRef(-1)
+  const closeSearchRef = useRef(null)
   const thoughtHistory = Array.isArray(mind.thoughtHistory) ? mind.thoughtHistory : []
   const timeline = Array.isArray(mind.timeline) ? mind.timeline : []
   const codeCount = mind.codeCount || timeline.filter((item) => item.kind === 'code').length
   const canShowProcess = thoughtHistory.length > 1
+  const searchCorpus = useMemo(
+    () => (searchOpen ? buildSearchDocs(entries) : []),
+    [entries, entries?.length, searchOpen, sessionId],
+  )
+  const searchResult = useMemo(() => searchDocs(searchCorpus, searchQuery), [searchCorpus, searchQuery])
+  const searchMatches = searchResult.matches
+  const activeSearchIndex = searchMatches.length ? Math.min(searchActive, searchMatches.length - 1) : 0
+  const searchCountText = searchQuery.trim()
+    ? searchMatches.length
+      ? searchPositioned
+        ? `${activeSearchIndex + 1}/${searchMatches.length}${searchResult.truncated ? '+' : ''}`
+        : `${searchMatches.length} 条`
+      : '0'
+    : ''
   const balance = useDeepSeekBalance()
   const wallet = balance.status === 'ready' ? walletDisplay(balance.data) : null
   const balanceTitle =
@@ -1085,7 +1346,41 @@ function AiMindView(props) {
     setShowProcess(false)
     stickRef.current = true
     flowStickRef.current = true
+    clearSearchHighlight(searchScrollRef.current)
+    searchJumpedRef.current = -1
+    setSearchOpen(false)
+    setSearchQuery('')
+    setSearchActive(0)
+    setSearchNote('')
+    setSearchPositioned(false)
   }, [sessionId])
+
+  useEffect(() => {
+    if (!searchOpen) return
+    try {
+      searchInputRef.current?.focus?.()
+    } catch {
+      // focus is best-effort
+    }
+  }, [searchOpen])
+
+  useEffect(() => {
+    if (!searchOpen || typeof document === 'undefined') return undefined
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      closeSearchRef.current?.()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [searchOpen])
+
+  useEffect(() => {
+    if (!searchMatches.length) return
+    if (searchActive !== activeSearchIndex) setSearchActive(activeSearchIndex)
+  }, [activeSearchIndex, searchActive, searchMatches.length])
+
+  useEffect(() => () => clearSearchHighlight(searchScrollRef.current), [])
 
   useEffect(() => {
     const el = processRef.current
@@ -1120,6 +1415,97 @@ function AiMindView(props) {
         : mind.detail
       : mind.detail
   const detailReserve = useDetailHold(detailText, detailRef, ready)
+
+  const closeSearch = () => {
+    clearSearchHighlight(searchScrollRef.current)
+    searchJumpedRef.current = -1
+    setSearchOpen(false)
+    setSearchQuery('')
+    setSearchActive(0)
+    setSearchNote('')
+    setSearchPositioned(false)
+    setTimeout(() => {
+      try {
+        searchButtonRef.current?.focus?.()
+      } catch {
+        // focus is best-effort
+      }
+    }, 0)
+  }
+  closeSearchRef.current = closeSearch
+
+  const changeSearchQuery = (value) => {
+    clearSearchHighlight(searchScrollRef.current)
+    searchJumpedRef.current = -1
+    setSearchQuery(value)
+    setSearchActive(0)
+    setSearchNote('')
+    setSearchPositioned(false)
+  }
+
+  const jumpToSearchMatch = (index) => {
+    if (!searchMatches.length) return
+    const total = searchMatches.length
+    const next = (((Number(index) || 0) % total) + total) % total
+    const match = searchMatches[next]
+    setSearchActive(next)
+    searchJumpedRef.current = next
+    setSearchNote('')
+    clearSearchHighlight(searchScrollRef.current)
+    if (typeof document === 'undefined') {
+      setSearchPositioned(false)
+      return
+    }
+    const root = findConversationSearchRoot()
+    if (!root) {
+      setSearchPositioned(false)
+      setSearchNote('未找到主对话区域，无法定位')
+      return
+    }
+    const query = searchResult.query || searchQuery.trim()
+    const target = findConversationSearchTarget(root, match, query)
+    if (!target) {
+      setSearchPositioned(false)
+      setSearchNote('未定位到：该内容可能不在已加载的对话中')
+      return
+    }
+    revealSearchHiddenAncestors(target)
+    highlightSearchTarget(target, query)
+    const containsQuery = String(target.textContent || '').toLowerCase().includes(query.toLowerCase())
+    if (!containsQuery) {
+      setSearchNote('已定位到该消息，但当前未找到可高亮的文本')
+    }
+    try {
+      target.setAttribute('data-aim-search-flash', '')
+    } catch {
+      // ignore
+    }
+    setSearchPositioned(true)
+    scheduleSearchScroll(target, searchScrollRef.current)
+  }
+
+  const stepSearchMatch = (delta) => {
+    if (!searchMatches.length) return
+    const total = searchMatches.length
+    let next = activeSearchIndex
+    if (searchJumpedRef.current === activeSearchIndex) {
+      next = (activeSearchIndex + delta + total) % total
+    }
+    jumpToSearchMatch(next)
+  }
+
+  const onSearchKeyDown = (event) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    stepSearchMatch(event.shiftKey ? -1 : 1)
+  }
+
+  const loadOlderHistory = () => {
+    setSearchNote('')
+    Promise.resolve(loadOlder()).catch(() => {
+      setSearchNote('加载更早消息失败，请重试')
+    })
+  }
 
   if (showSettings) {
     return h(AimSettings, {
@@ -1208,8 +1594,25 @@ function AiMindView(props) {
           'button',
           {
             type: 'button',
+            ref: searchButtonRef,
+            className: cx('aim-theme', searchOpen && 'is-on'),
+            onClick: () => (searchOpen ? closeSearch() : setSearchOpen(true)),
+            title: searchOpen ? '关闭搜索' : '搜索当前对话',
+            'aria-label': searchOpen ? '关闭搜索' : '搜索当前对话',
+            'aria-expanded': searchOpen,
+            'aria-controls': 'aim-search-panel',
+          },
+          h(Icon, { name: 'search', size: 14 }),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
             className: 'aim-theme',
-            onClick: () => setShowSettings(true),
+            onClick: () => {
+              closeSearch()
+              setShowSettings(true)
+            },
             title: '设置',
             'aria-label': '打开设置',
           },
@@ -1234,6 +1637,136 @@ function AiMindView(props) {
         ),
       ),
     ),
+
+    searchOpen
+      ? h(
+          'div',
+          { className: 'aim-search', id: 'aim-search-panel' },
+          h(
+            'div',
+            { className: 'aim-search-bar' },
+            h(Icon, { name: 'search', size: 13 }),
+            h('input', {
+              ref: searchInputRef,
+              className: 'aim-search-input',
+              type: 'text',
+              inputMode: 'search',
+              placeholder: '搜索当前对话内容…',
+              value: searchQuery,
+              onChange: (event) => changeSearchQuery(event.target.value),
+              onKeyDown: onSearchKeyDown,
+              'aria-label': '搜索当前对话内容',
+              autoComplete: 'off',
+              spellCheck: false,
+            }),
+            searchCountText
+              ? h('span', { className: 'aim-search-count', 'aria-live': 'polite' }, searchCountText)
+              : null,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'aim-search-btn',
+                onClick: () => stepSearchMatch(-1),
+                disabled: !searchMatches.length,
+                title: '上一个匹配 (Shift+Enter)',
+                'aria-label': '上一个匹配',
+              },
+              '↑',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'aim-search-btn',
+                onClick: () => stepSearchMatch(1),
+                disabled: !searchMatches.length,
+                title: '下一个匹配 (Enter)',
+                'aria-label': '下一个匹配',
+              },
+              '↓',
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'aim-search-btn',
+                onClick: closeSearch,
+                title: '关闭搜索 (Esc)',
+                'aria-label': '关闭搜索',
+              },
+              '×',
+            ),
+          ),
+          searchQuery.trim()
+            ? h(
+                'div',
+                { className: 'aim-search-results', 'aria-label': '搜索结果' },
+                searchNote ? h('div', { className: 'aim-search-note', role: 'status' }, searchNote) : null,
+                searchMatches.length
+                  ? searchMatches.map((match, index) =>
+                      h(
+                        'button',
+                        {
+                          key: match.id,
+                          type: 'button',
+                          className: cx(
+                            'aim-search-item',
+                            searchPositioned && index === activeSearchIndex && 'is-active',
+                          ),
+                          'aria-current': searchPositioned && index === activeSearchIndex ? 'true' : undefined,
+                          onClick: () => jumpToSearchMatch(index),
+                          onMouseDown: (event) => event.preventDefault(),
+                          title: `第 ${match.turn || '—'} 轮 · ${match.label}`,
+                        },
+                        h(
+                          'span',
+                          { className: 'aim-search-item-meta' },
+                          h('span', { className: 'aim-search-kind', 'data-kind': match.kind }, match.label),
+                          match.turn ? `第 ${match.turn} 轮` : '位置未知',
+                          match.step ? `步骤 ${match.step}` : null,
+                          match.time ? fmtClock(match.time) : null,
+                        ),
+                        h(
+                          'span',
+                          { className: 'aim-search-item-text' },
+                          match.snippet.before,
+                          h('mark', null, match.snippet.match),
+                          match.snippet.after,
+                        ),
+                      ),
+                    )
+                  : h(
+                      'div',
+                      { className: 'aim-search-empty', role: 'status' },
+                      hasMore
+                        ? '当前已加载对话中未找到匹配内容，可加载更早消息继续搜索'
+                        : '未在当前已加载的对话中找到匹配内容',
+                    ),
+                searchResult.truncated
+                  ? h(
+                      'div',
+                      { className: 'aim-search-more', role: 'status' },
+                      `共 ${searchResult.total} 条，仅列出前 ${searchMatches.length} 条`,
+                    )
+                  : null,
+                hasMore || loadingOlder
+                  ? h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'aim-search-more-btn',
+                        disabled: loadingOlder,
+                        onClick: loadOlderHistory,
+                        title: '加载更早消息后继续搜索',
+                      },
+                      loadingOlder ? '正在加载更早消息…' : '加载更早消息并继续搜索',
+                    )
+                  : null,
+              )
+            : null,
+        )
+      : null,
 
     error
       ? h('div', { className: 'aim-error' }, h(Icon, { name: 'ask', size: 14 }), h('span', null, error))

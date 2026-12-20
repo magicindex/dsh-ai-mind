@@ -94,6 +94,26 @@ test('bundle carries the package version for the footer', () => {
   assert.ok(bundle.includes(`const AI_MIND_VERSION = ${JSON.stringify(pkg.version)}`))
 })
 
+test('the panel searches the loaded conversation and jumps to the matching chat row', () => {
+  const bundle = fs.readFileSync(path.join(__dirname, '..', 'lib', 'client.js'), 'utf8')
+  for (const marker of [
+    'buildSearchDocs',
+    'searchDocs',
+    'aim-search-input',
+    '搜索当前对话内容…',
+    '未在当前已加载的对话中找到匹配内容',
+    '加载更早消息并继续搜索',
+    'data-chat-node-key',
+    "input: 'input-message'",
+    "assistant: 'assistant-step'",
+    "tool: 'tool-call'",
+    'beforematch',
+    'CSS.highlights',
+  ]) {
+    assert.ok(bundle.includes(marker), `the bundle keeps ${marker}`)
+  }
+})
+
 test('the panel width is never restored from storage', () => {
   const bundle = fs.readFileSync(path.join(__dirname, '..', 'lib', 'client.js'), 'utf8')
   assert.equal(bundle.includes('dsh-ai-mind:width'), false)

@@ -2,7 +2,7 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { deriveMind, emptyMind } = require('../src/model.cjs')
+const { deriveMind, emptyMind, buildSearchDocs, searchDocs } = require('../src/model.cjs')
 
 let seq = 0
 const ev = (type, data = {}, time = 1000) => ({ type, seq: (seq += 1), time, data })
@@ -405,4 +405,91 @@ test('the session selection projection names the current model', () => {
   })
   assert.equal(mind.model, 'deepseek-flash')
   assert.equal(mind.provider, 'deepseek-official')
+})
+
+test('search documents cover durable prompts, replies, reasoning and tools', () => {
+  const entries = [
+    { type: 'event', event: ev('turn/start', { turn: 2 }, 1000) },
+    { type: 'event', event: ev('user/message', {
+      id: 'u1',
+      content: [{ type: 'text', text: '帮我找一下苹果的位置' }],
+      source: { kind: 'user' },
+    }, 1100) },
+    ev('user/message', {
+      content: [{ type: 'text', text: '时间快照里的苹果不应被搜索' }],
+      source: { kind: 'time-context' },
+    }, 1200),
+    { type: 'event', event: ev('assistant/message', {
+      turn: 2, step: 3,
+      message: {
+        id: 'm1',
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: '先检索苹果出现的上下文' },
+          { type: 'text', text: '苹果在这里。' },
+        ],
+      },
+    }, 2000) },
+    ev('tool/call', {
+      turn: 2, step: 4, callId: 'c1', name: 'read',
+      arguments: JSON.stringify({ file_path: '/tmp/Apple.txt' }),
+    }, 2100),
+    ev('tool/result', {
+      turn: 2, step: 4,
+      message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: '文件内容：红苹果' }] },
+    }, 2200),
+    { type: 'transient', event: ev('assistant/live-chunk', {
+      turn: 2, step: 5, chunk: { type: 'text-delta', index: 0, text: '苹果流式内容' },
+    }, 2300) },
+  ]
+  const docs = buildSearchDocs(entries)
+  const kinds = docs.map((doc) => doc.kind)
+  assert.deepEqual(kinds, ['user', 'reasoning', 'answer', 'tool', 'tool-result'])
+  assert.equal(docs[0].turn, 2)
+  assert.equal(docs[0].messageId, 'u1')
+  assert.equal(docs.find((doc) => doc.kind === 'answer').text, '苹果在这里。')
+  assert.equal(docs.find((doc) => doc.kind === 'tool').label, '工具 · read')
+  assert.match(docs.find((doc) => doc.kind === 'tool').text, /Apple\.txt/)
+  assert.match(docs.find((doc) => doc.kind === 'tool-result').text, /红苹果/)
+  assert.equal(docs.some((doc) => /时间快照/.test(doc.text)), false)
+  assert.equal(docs.some((doc) => /流式内容/.test(doc.text)), false)
+})
+
+test('searchDocs matches case-insensitively with highlighted snippets', () => {
+  const docs = buildSearchDocs([
+    ev('turn/start', { turn: 1 }, 1000),
+    ev('user/message', { id: 'u1', content: [{ type: 'text', text: 'Find the Apple in this review' }], source: { kind: 'user' } }, 1100),
+    ev('assistant/message', {
+      turn: 1, step: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'The apple is on line two.' }] },
+    }, 2000),
+  ])
+  const result = searchDocs(docs, 'APPLE')
+  assert.equal(result.total, 2)
+  assert.equal(result.matches.length, 2)
+  assert.equal(result.truncated, false)
+  assert.equal(result.matches[0].snippet.match.toLowerCase(), 'apple')
+  assert.match(result.matches[0].snippet.after, /in this review/)
+  assert.equal(result.matches[1].turn, 1)
+  assert.equal(result.matches[1].step, 1)
+})
+
+test('searchDocs reports truncation and ignores blank queries', () => {
+  const docs = buildSearchDocs([
+    ev('turn/start', { turn: 1 }, 1000),
+    ev('user/message', { id: 'u1', content: [{ type: 'text', text: 'alpha' }], source: { kind: 'user' } }, 1100),
+    ev('assistant/message', {
+      turn: 1, step: 1,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'alpha one' }] },
+    }, 1200),
+    ev('assistant/message', {
+      turn: 1, step: 2,
+      message: { role: 'assistant', content: [{ type: 'text', text: 'alpha two' }] },
+    }, 1300),
+  ])
+  const limited = searchDocs(docs, 'alpha', { limit: 2 })
+  assert.equal(limited.total, 3)
+  assert.equal(limited.matches.length, 2)
+  assert.equal(limited.truncated, true)
+  assert.deepEqual(searchDocs(docs, '   '), { query: '', total: 0, matches: [], truncated: false })
 })
