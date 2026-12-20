@@ -799,37 +799,12 @@ function emptyMind(overrides = {}) {
   }
 }
 
-function searchTextOfArguments(raw) {
-  const parts = []
-  const walk = (value) => {
-    if (typeof value === 'string') {
-      if (value) parts.push(value)
-      return
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) walk(item)
-      return
-    }
-    if (isObject(value)) {
-      for (const item of Object.values(value)) walk(item)
-    }
-  }
-  walk(parseArgs(raw))
-  if (parts.length) return parts.join('\n')
-  if (typeof raw === 'string') return raw
-  if (raw === undefined || raw === null) return ''
-  try {
-    return JSON.stringify(raw)
-  } catch {
-    return String(raw)
-  }
-}
-
 /**
  * Build the searchable text documents of one loaded conversation window.
- * Every durable user prompt, assistant reply/reasoning, tool call and tool
- * result becomes a document carrying its turn/step/time and a DOM node key
- * recipe the client can resolve against the main chat.
+ * Only dialogue turns (user prompts and assistant replies) and output results
+ * (tool results) are indexed; private reasoning and tool-call arguments stay
+ * out of search. Every document carries turn/step/time metadata plus the DOM
+ * node key recipe the client resolves against the main chat.
  */
 function buildSearchDocs(entries) {
   const docs = []
@@ -879,7 +854,6 @@ function buildSearchDocs(entries) {
     if (event.type === 'assistant/message') {
       const message = data.message || {}
       const parts = assistantParts(message)
-      push('reasoning', '思路', parts.reasoning)
       push('answer', '回复', parts.text, { messageId: message.id ? String(message.id) : '' })
       continue
     }
@@ -888,20 +862,15 @@ function buildSearchDocs(entries) {
       const callId = data.callId || data.id || ''
       const name = data.name || data.toolName || 'tool'
       if (callId) toolNames.set(String(callId), name)
-      const argsText = searchTextOfArguments(data.arguments)
-      push('tool', `工具 · ${name}`, argsText || name, {
-        callId: callId ? String(callId) : '',
-        tool: name,
-      })
       continue
     }
 
     if (event.type === 'tool/result') {
       const message = data.message || {}
-      const callId = message.toolCallId || message.source?.callId || data.callId
+      const callId = message.source?.callId || message.toolCallId || data.callId
       const name = callId ? toolNames.get(String(callId)) || '工具' : '工具'
       const text = contentText(message.content)
-      push('tool-result', `工具结果 · ${name}`, text, {
+      push('tool-result', `输出结果 · ${name}`, text, {
         callId: callId ? String(callId) : '',
         tool: name,
       })

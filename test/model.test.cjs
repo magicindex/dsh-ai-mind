@@ -407,7 +407,7 @@ test('the session selection projection names the current model', () => {
   assert.equal(mind.provider, 'deepseek-official')
 })
 
-test('search documents cover durable prompts, replies, reasoning and tools', () => {
+test('search documents cover dialogue prompts, replies and output results only', () => {
   const entries = [
     { type: 'event', event: ev('turn/start', { turn: 2 }, 1000) },
     { type: 'event', event: ev('user/message', {
@@ -444,13 +444,16 @@ test('search documents cover durable prompts, replies, reasoning and tools', () 
   ]
   const docs = buildSearchDocs(entries)
   const kinds = docs.map((doc) => doc.kind)
-  assert.deepEqual(kinds, ['user', 'reasoning', 'answer', 'tool', 'tool-result'])
+  assert.deepEqual(kinds, ['user', 'answer', 'tool-result'])
   assert.equal(docs[0].turn, 2)
   assert.equal(docs[0].messageId, 'u1')
   assert.equal(docs.find((doc) => doc.kind === 'answer').text, '苹果在这里。')
-  assert.equal(docs.find((doc) => doc.kind === 'tool').label, '工具 · read')
-  assert.match(docs.find((doc) => doc.kind === 'tool').text, /Apple\.txt/)
+  assert.equal(docs.find((doc) => doc.kind === 'tool-result').label, '输出结果 · read')
   assert.match(docs.find((doc) => doc.kind === 'tool-result').text, /红苹果/)
+  assert.equal(docs.some((doc) => doc.kind === 'reasoning'), false, 'thoughts are not indexed')
+  assert.equal(docs.some((doc) => doc.kind === 'tool'), false, 'tool call arguments are not indexed')
+  assert.equal(docs.some((doc) => /先检索苹果/.test(doc.text)), false)
+  assert.equal(docs.some((doc) => /Apple\.txt/.test(doc.text)), false)
   assert.equal(docs.some((doc) => /时间快照/.test(doc.text)), false)
   assert.equal(docs.some((doc) => /流式内容/.test(doc.text)), false)
 })
