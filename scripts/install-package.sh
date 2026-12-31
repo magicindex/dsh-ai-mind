@@ -5,7 +5,7 @@ set -euo pipefail
 
 PROFILE="${1:-web}"
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SIDEBAR_VERSION="0.35.1"
+SIDEBAR_VERSION="0.37.0"
 SIDEBAR_TGZ="$DIR/vendor/dsh-better-sidebar-${SIDEBAR_VERSION}.tgz"
 AI_MIND_TGZ="$(find "$DIR" -maxdepth 1 -name 'dsh-ai-mind-*.tgz' -print -quit)"
 

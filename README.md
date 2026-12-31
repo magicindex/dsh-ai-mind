@@ -1,6 +1,6 @@
 # dsh-ai-mind · AI 心流
 
-作者：**CyberZero** · GPL-3.0 License · 当前版本：`v0.1.19`
+作者：**CyberZero** · GPL-3.0 License · 当前版本：`v0.1.20`
 
 DSH 右侧栏插件：把当前会话里 AI 的**实时状态、思路、任务进度、思路导图、任务导图**折叠到一页。
 
@@ -32,6 +32,12 @@ DSH 右侧栏插件：把当前会话里 AI 的**实时状态、思路、任务�
 数据来自 `ctx.sessions` 的会话事件窗（durable event + `assistant/live-chunk`），不调用模型、不主动上传对话内容。例外是余额查询与延时探测：插件服务端用本机 `DEEPSEEK_API_KEY` 查询官方余额接口（缓存 60 秒），延时探测每次只请求 1 个输出 token、服务端缓存 20 秒，并且只在模型工作时发出；页面每分钟刷新余额，切回页面时立即刷新。仅把币种、金额与延时毫秒数返回浏览器，密钥不下发。收藏夹仅将你主动选中的文本保存到本机 SQLite 数据库（路径见下方「收藏夹」），不会发送到外部服务。
 
 ## 更新日志
+
+### 0.1.20
+
+- **适配 DSH 0.4.0-rc.1**：`engines.dsh` 更新为 `^0.4.0-rc.1`，修复 DSH 升级后插件被启动器判定不兼容而拒绝加载的问题。
+- **侧栏依赖升级**：`dsh-better-sidebar` 最低版本提升到 `>=0.37.0`；完整发布包 `vendor/` 同步为 `dsh-better-sidebar-0.37.0.tgz`；安装脚本检测低于 0.37.0 时自动升级。
+- **接口核对**：宿主路由、会话事件窗、文本交互与右键菜单、收藏夹 SQLite 存储等接口在 DSH 0.4.0-rc.1 下保持可用；`lib/client.js` 仅版本常量变化。
 
 ### 0.1.19
 
@@ -185,14 +191,14 @@ DSH 右侧栏插件：把当前会话里 AI 的**实时状态、思路、任务�
 
 ## 下载
 
-当前版本：`v0.1.19`
+当前版本：`v0.1.20`
 
 | 文件 | 用途 | 大小 | 下载 |
 | --- | --- | --- | --- |
-| 完整发布包 | 插件 + `dsh-better-sidebar` + 安装脚本 + README/预览图 | 约 6.8 MB | [下载](https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.19/dsh-ai-mind-0.1.19-fnos-release.zip) |
-| 纯插件包 | 已装好 `dsh-better-sidebar` 时使用 | 约 73 KB | [下载](https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.19/dsh-ai-mind-0.1.19.tgz) |
+| 完整发布包 | 插件 + `dsh-better-sidebar` + 安装脚本 + README/预览图 | 约 7.0 MB | [下载](https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.20/dsh-ai-mind-0.1.20-fnos-release.zip) |
+| 纯插件包 | 已装好 `dsh-better-sidebar` 时使用 | 约 73 KB | [下载](https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.20/dsh-ai-mind-0.1.20.tgz) |
 
-发布页：https://github.com/magicindex/dsh-ai-mind/releases/tag/v0.1.19
+发布页：https://github.com/magicindex/dsh-ai-mind/releases/tag/v0.1.20
 
 校验值随发布提供，见发布页的 `SHA256SUMS` 附件。
 
@@ -202,8 +208,8 @@ DSH 右侧栏插件：把当前会话里 AI 的**实时状态、思路、任务�
 
 ### 前置条件
 
-- DSH `0.3.0-rc.2`（0.2.x 请使用 0.1.15）。
-- 已安装并启用 `dsh-better-sidebar >= 0.35.0`（DSH 0.3.0 一代建议 0.35.1）。插件通过它的公开 `registerTab` API 注册右侧页签；一键安装会自动补齐，低于 0.35.1 时升级，不会降级。
+- DSH `0.4.0-rc.1`（DSH 0.3.x 请使用 0.1.19）。
+- 已安装并启用 `dsh-better-sidebar >= 0.37.0`（DSH 0.4.0 一代建议 0.37.0）。插件通过它的公开 `registerTab` API 注册右侧页签；一键安装会自动补齐，低于 0.37.0 时升级，不会降级。
 - 使用**运行 DSH 的同一系统用户**执行安装命令，避免插件文件归属错误。
 - 首次安装 `dsh-better-sidebar` 的传递依赖需要联网。
 - 余额显示需要 DSH 进程环境里存在 `DEEPSEEK_API_KEY`；未配置时余额显示 `—`，其他功能不受影响。
@@ -218,10 +224,10 @@ curl -fsSL https://raw.githubusercontent.com/magicindex/dsh-ai-mind/main/install
 
 脚本会依次完成：
 
-1. 下载 `v0.1.19` 完整发布包；
+1. 下载 `v0.1.20` 完整发布包；
 2. 下载 `SHA256SUMS` 并校验安装包；
 3. 解压到临时目录；
-4. 安装 `dsh-better-sidebar` 0.35.1（已装 >= 0.35.1 则跳过）；
+4. 安装 `dsh-better-sidebar` 0.37.0（已装 >= 0.37.0 则跳过）；
 5. 安装 `dsh-ai-mind`，随后清理临时文件。
 
 profile 不叫 `web` 时，把最后的 `web` 换成实际名称：
@@ -233,8 +239,8 @@ curl -fsSL https://raw.githubusercontent.com/magicindex/dsh-ai-mind/main/install
 需要指定版本时：
 
 ```bash
-# 指定版本（默认为 0.1.19）
-curl -fsSL https://raw.githubusercontent.com/magicindex/dsh-ai-mind/main/install.sh | AIM_VERSION=0.1.19 bash -s -- web
+# 指定版本（默认为 0.1.20）
+curl -fsSL https://raw.githubusercontent.com/magicindex/dsh-ai-mind/main/install.sh | AIM_VERSION=0.1.20 bash -s -- web
 ```
 
 安装完成后重启 DSH，见[重启并确认](#重启并确认)。
@@ -244,16 +250,16 @@ curl -fsSL https://raw.githubusercontent.com/magicindex/dsh-ai-mind/main/install
 下载并解压：
 
 ```bash
-curl -fL -o dsh-ai-mind-0.1.19-fnos-release.zip \
-  https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.19/dsh-ai-mind-0.1.19-fnos-release.zip
+curl -fL -o dsh-ai-mind-0.1.20-fnos-release.zip \
+  https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.20/dsh-ai-mind-0.1.20-fnos-release.zip
 
-unzip dsh-ai-mind-0.1.19-fnos-release.zip
-cd dsh-ai-mind-0.1.19
+unzip dsh-ai-mind-0.1.20-fnos-release.zip
+cd dsh-ai-mind-0.1.20
 chmod +x install.sh
 ./install.sh web
 ```
 
-`install.sh` 会依次安装 `vendor/dsh-better-sidebar-0.35.1.tgz`（已装 >= 0.35.1 则跳过，低于时升级）和 `dsh-ai-mind-0.1.19.tgz`。profile 不叫 `web` 时把 `web` 换成实际名称：
+`install.sh` 会依次安装 `vendor/dsh-better-sidebar-0.37.0.tgz`（已装 >= 0.37.0 则跳过，低于时升级）和 `dsh-ai-mind-0.1.20.tgz`。profile 不叫 `web` 时把 `web` 换成实际名称：
 
 ```bash
 ./install.sh <profile>
@@ -264,24 +270,24 @@ chmod +x install.sh
 已经启用 `dsh-better-sidebar` 时：
 
 ```bash
-curl -fL -o dsh-ai-mind-0.1.19.tgz \
-  https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.19/dsh-ai-mind-0.1.19.tgz
+curl -fL -o dsh-ai-mind-0.1.20.tgz \
+  https://github.com/magicindex/dsh-ai-mind/releases/download/v0.1.20/dsh-ai-mind-0.1.20.tgz
 
-dsh plugin --profile web add ./dsh-ai-mind-0.1.19.tgz
+dsh plugin --profile web add ./dsh-ai-mind-0.1.20.tgz
 ```
 
 还没装 `dsh-better-sidebar`：
 
 ```bash
-dsh plugin --profile web add dsh-better-sidebar@0.35.1
-dsh plugin --profile web add ./dsh-ai-mind-0.1.19.tgz
+dsh plugin --profile web add dsh-better-sidebar@0.37.0
+dsh plugin --profile web add ./dsh-ai-mind-0.1.20.tgz
 ```
 
 也可以从完整发布包的 `vendor/` 目录安装离线包：
 
 ```bash
-dsh plugin --profile web add ./dsh-ai-mind-0.1.19/vendor/dsh-better-sidebar-0.35.1.tgz
-dsh plugin --profile web add ./dsh-ai-mind-0.1.19/dsh-ai-mind-0.1.19.tgz
+dsh plugin --profile web add ./dsh-ai-mind-0.1.20/vendor/dsh-better-sidebar-0.37.0.tgz
+dsh plugin --profile web add ./dsh-ai-mind-0.1.20/dsh-ai-mind-0.1.20.tgz
 ```
 
 ### 方式四：从源码安装（开发）
@@ -374,7 +380,7 @@ styles: claimStyles(ownerId, untaggedBefore)
 ## 打包分发
 
 ```bash
-npm pack                 # 生成 dsh-ai-mind-0.1.19.tgz，prepack 会自动重建 lib/client.js
+npm pack                 # 生成 dsh-ai-mind-0.1.20.tgz，prepack 会自动重建 lib/client.js
 ```
 
 发布包（zip）还包含 `dsh-better-sidebar` 安装包、`install.sh`、README 与 `docs/preview.png`。包内只含 `lib/`、`cordis.patch.yml`、`README.md`、`LICENSE` 和 `package.json`；`src/`、测试不进入 npm 分发包。
@@ -397,7 +403,8 @@ npm test         # 纯模型测试（node:test）
 
 | 插件版本 | 支持的 DSH | 说明 |
 | --- | --- | --- |
-| **0.1.19**（当前） | `0.3.0-rc.2` | 搜索仅覆盖对话消息与输出结果，不检索思路和工具调用参数；其余同 0.1.18 |
+| **0.1.20**（当前） | `0.4.0-rc.1` | 适配 DSH 0.4：`engines.dsh` 与 `dsh-better-sidebar` 依赖同步升级 |
+| `0.1.19` | `0.3.0-rc.2` | 搜索仅覆盖对话消息与输出结果，不检索思路和工具调用参数；其余同 0.1.18 |
 | `0.1.18` | `0.3.0-rc.2` | 新增全局收藏夹（SQLite 持久化、右键选区收藏），并保留 0.1.17 的搜索能力 |
 | `0.1.17` | `0.3.0-rc.2` | 新增当前对话搜索与主对话定位高亮，其余同 0.1.16 |
 | `0.1.16` | `0.3.0-rc.2` | 路由声明 `auth: 'required'` 并移除 `connection.requestRejection`；依赖 `dsh-better-sidebar >= 0.35.0`；已在 `0.3.0-rc.2` 实测 |
@@ -414,6 +421,7 @@ npm test         # 纯模型测试（node:test）
 | `0.2.1-rc.x` | `0.28.x` |
 | `0.2.2-rc.x` | `0.30.x` |
 | `0.3.0-rc.x` | `0.35.x`（`0.34.x` 起支持） |
+| `0.4.0-rc.x` | `0.37.x` |
 
 确认本机版本：
 
@@ -426,6 +434,6 @@ dsh plugin --profile web list --depth 0
 
 ## 兼容性
 
-- 见上方「版本对应关系」；当前 0.1.19 覆盖 DSH `0.3.0-rc.2`（0.2.x 请用 0.1.15）
-- `dsh-better-sidebar >= 0.35.0`，按 DSH 分代选择（`0.3.0` 一代建议 `0.35.1`）；插件只用其公开的 `registerTab` API
+- 见上方「版本对应关系」；当前 0.1.20 覆盖 DSH `0.4.0-rc.1`（DSH 0.3.x 请用 0.1.19）
+- `dsh-better-sidebar >= 0.37.0`，按 DSH 分代选择（`0.4.0` 一代建议 `0.37.0`）；插件只用其公开的 `registerTab` API
 - 浏览器需支持 `color-mix()`；不支持时仅降低部分半透明层次，不影响功能

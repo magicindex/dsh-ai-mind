@@ -305,8 +305,8 @@ test('the plugin routes require the authenticated DSH session and bound upstream
   assert.ok(server.includes('const MAX_UPSTREAM_BYTES = 64 * 1024'), 'upstream bodies are bounded')
   assert.ok(server.includes("base.protocol !== 'https:'"), 'the overridden base URL must be https')
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'))
-  assert.equal(manifest.engines.dsh, '^0.3.0-rc.2', 'the plugin declares the DSH 0.3 runtime it supports')
-  assert.match(manifest.peerDependencies['dsh-better-sidebar'], /^\s*>=0\.35\.0/, 'sidebar dependency is aligned with DSH 0.3')
+  assert.equal(manifest.engines.dsh, '^0.4.0-rc.1', 'the plugin declares the DSH 0.4 runtime it supports')
+  assert.match(manifest.peerDependencies['dsh-better-sidebar'], /^\s*>=0\.37\.0/, 'sidebar dependency is aligned with DSH 0.4')
 })
 
 test('the panel keeps its own surface so dark mode is really dark', () => {
